@@ -64,7 +64,7 @@ namespace DuckovController.UI.Menu
             if (scroll == null || scroll.viewport == null || scroll.content == null) return;
             var viewport = scroll.viewport;
             var content = scroll.content;
-            if (content.rect.height <= viewport.rect.height) return; // nothing to scroll
+            if (content.rect.height <= viewport.rect.height) return;
 
             Vector3 targetWorldCenter = target.TransformPoint((Vector3)target.rect.center);
             Vector3 targetLocal = content.InverseTransformPoint(targetWorldCenter);
@@ -73,12 +73,12 @@ namespace DuckovController.UI.Menu
             Vector3 vpLocal = content.InverseTransformPoint(vpWorldCenter);
 
             float halfRow = 30f;
+            float maxScroll = Mathf.Max(0, content.rect.height - viewport.rect.height);
             if (Mathf.Abs(targetLocal.y - vpLocal.y) < halfRow) return;
 
             float deltaY = vpLocal.y - targetLocal.y;
             Vector2 pos = content.anchoredPosition;
             pos.y += deltaY;
-            float maxScroll = Mathf.Max(0, content.rect.height - viewport.rect.height);
             pos.y = Mathf.Clamp(pos.y, 0f, maxScroll);
             content.anchoredPosition = pos;
         }

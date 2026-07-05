@@ -114,7 +114,7 @@ namespace DuckovController.UI.Settings
                 if (newSel == null) return;
 
                 _setSelectionMethod.Invoke(OptionsPanel, new[] { newSel });
-                Log.Info($"OptionsPanelTabCycler: tab {idx} → {newIdx} (n={n}).");
+                Log.Debug_($"OptionsPanelTabCycler: tab {idx} → {newIdx} (n={n}).");
                 // Land focus on first interactable in the new tab.
                 FocusFirstInsideTab(newSel);
             }
@@ -198,7 +198,7 @@ namespace DuckovController.UI.Settings
                     if (IsDropdownExpanded(dd))
                     {
                         dd.Hide();
-                        Log.Info($"OptionsPanelTabCycler: B closed expanded dropdown {dd.gameObject.name}.");
+                        Log.Debug_($"OptionsPanelTabCycler: B closed expanded dropdown {dd.gameObject.name}.");
                         return true;
                     }
                 }
@@ -241,7 +241,7 @@ namespace DuckovController.UI.Settings
                     try
                     {
                         marker.ResetToDefault();
-                        Log.Info($"OptionsPanelTabCycler: X reset row {cursor.name}.");
+                        Log.Debug_($"OptionsPanelTabCycler: X reset row {cursor.name}.");
                     }
                     catch (Exception e) { Log.Error($"Row reset: {e.Message}"); }
                     return;
