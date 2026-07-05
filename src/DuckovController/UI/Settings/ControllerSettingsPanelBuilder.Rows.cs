@@ -6,283 +6,220 @@ using UnityEngine.UI;
 
 namespace DuckovController.UI.Settings
 {
+    // STATIC row construction — builds our own GameObjects skinned 1:1 native via NativeRowStyle
+    // (game ProceduralImage rounded corners + TrueShadow). No cloning of live game rows; no
+    // dependency on game-driven LayoutGroup/CSF/HLG. Selector rows cycle in place via A
+    // (BooleanToggleMarker); slider rows step via D-pad (ControllerSliderInputMarker).
     internal static partial class ControllerSettingsPanelBuilder
     {
-        internal static void AddBoolRow(
-            ControllerSettingsPanel p, RectTransform list, GameObject template, string label,
-            Func<bool> get, Action<bool> set, bool @default)
+        // Row root: fixed width, centred in the (host-dependent) content, stacked by index.
+        // Pivot centre + top anchor so RelayoutSections' `pos.y = RowYStart - i*RowYStep` lands right.
+        private static RectTransform NewRow(RectTransform list, string name)
         {
-            string[] options = { "Off", "On" };
-            int Idx(bool b) => b ? 1 : 0;
-            var rowGo = BuildEnumRow(p, list, template, label, options,
-                () => Idx(get()),
-                v => set(v != 0),
-                @defaultIndex: Idx(@default));
-            if (rowGo == null) return;
-            // Tag dropdown: A toggles Off↔On in-place (BooleanToggleMarker).
-            var dd = rowGo.GetComponentInChildren<TMP_Dropdown>(includeInactive: true);
-            if (dd != null)
-            {
-                var marker = dd.gameObject.AddComponent<BooleanToggleMarker>();
-                marker.Cycle = () =>
-                {
-                    int v = (dd.value + 1) % 2;
-                    dd.value = v; // fires onValueChanged → writes through
-                };
-            }
+            var go = new GameObject(name, typeof(RectTransform));
+            var rt = (RectTransform)go.transform;
+            rt.SetParent(list, false);
+            rt.anchorMin = new Vector2(0.5f, 1f);
+            rt.anchorMax = new Vector2(0.5f, 1f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.sizeDelta = new Vector2(RowWidth, NativeRowStyle.RowHeight);
+
+            int key = list.GetInstanceID();
+            if (!_rowIndexByParent.TryGetValue(key, out int idx)) idx = 0;
+            _rowIndexByParent[key] = idx + 1;
+            rt.anchoredPosition = new Vector2(0f, RowYStart - idx * RowYStep);
+
+            if (_collectRowsInto != null) _collectRowsInto.Add(rt);
+            return rt;
         }
 
-        // Slider-backed int row cloned from UI_BusVolume_*. D-pad ±step via ControllerSliderInputMarker.
-        internal static void AddSliderIntRow(
-            ControllerSettingsPanel p, RectTransform list, GameObject sliderTemplate, string label,
-            int min, int max, int step, Func<int> get, Action<int> set, int @default)
+        // Place a child relative to the row's top-left corner (native rows anchor children there).
+        private static void Place(RectTransform rt, float x, float y, float w, float h)
         {
-            if (sliderTemplate == null)
+            rt.anchorMin = new Vector2(0f, 1f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.sizeDelta = new Vector2(w, h);
+            rt.anchoredPosition = new Vector2(x, y);
+        }
+
+        private static void StretchIn(RectTransform rt, float left, float right)
+        {
+            rt.anchorMin = new Vector2(0f, 0f);
+            rt.anchorMax = new Vector2(1f, 1f);
+            rt.pivot = new Vector2(0.5f, 0.5f);
+            rt.offsetMin = new Vector2(left, 0f);
+            rt.offsetMax = new Vector2(-right, 0f);
+        }
+
+        private const float RowMidY = -NativeRowStyle.RowHeight / 2f; // child Y (row centre from top-left)
+
+        // ---- section header (gold label, not focusable) ----
+        private static TextMeshProUGUI AddSectionHeaderStatic(RectTransform list, string text, out RectTransform headerRt)
+        {
+            var rt = NewRow(list, $"Header_{text}");
+            headerRt = rt;
+            var label = NativeRowStyle.MakeLabel(rt, "Label", text, NativeRowStyle.LabelFontSize + 1f,
+                NativeRowStyle.HeaderGold, TextAlignmentOptions.Left);
+            label.fontStyle |= FontStyles.Bold;
+            // Same placement as row name labels so header text shares their left column edge.
+            // Width matches LabelW; wrapping is off + overflow on, so long titles extend rightward
+            // from that shared left edge instead of re-centering wider and drifting left.
+            Place(label.rectTransform, NativeRowStyle.LabelX, RowMidY, NativeRowStyle.LabelW, NativeRowStyle.RowHeight);
+            return label;
+        }
+
+        // ---- selector row (bool / enum / int-choice): label + rounded value box, A cycles ----
+        private static void AddSelectorRow(ControllerSettingsPanel p, RectTransform list, string label,
+            string[] options, Func<int> getIdx, Action<int> setIdx, int defaultIdx)
+        {
+            if (options == null || options.Length == 0) options = new[] { "" };
+            var row = NewRow(list, $"Sel_{label}");
+            NativeRowStyle.MakeRowBackground(row);
+
+            var nameLabel = NativeRowStyle.MakeLabel(row, "Label", label, NativeRowStyle.LabelFontSize,
+                NativeRowStyle.LabelColor, TextAlignmentOptions.Left);
+            Place(nameLabel.rectTransform, NativeRowStyle.LabelX, RowMidY, NativeRowStyle.LabelW, 40f);
+
+            var box = NativeRowStyle.MakeBox(row, "Box");
+            box.raycastTarget = true;
+            Place(box.rectTransform, NativeRowStyle.BoxX, RowMidY, NativeRowStyle.BoxW, NativeRowStyle.BoxH);
+
+            var valueLabel = NativeRowStyle.MakeLabel(box.rectTransform, "Value", "", NativeRowStyle.ValueFontSize,
+                NativeRowStyle.ValueColor, TextAlignmentOptions.Left);
+            StretchIn(valueLabel.rectTransform, 24f, 44f);
+
+            var arrow = NativeRowStyle.MakeArrow(box.rectTransform, "Arrow");
+            arrow.rectTransform.anchorMin = new Vector2(1f, 0.5f);
+            arrow.rectTransform.anchorMax = new Vector2(1f, 0.5f);
+            arrow.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+            arrow.rectTransform.sizeDelta = new Vector2(NativeRowStyle.ArrowSize, NativeRowStyle.ArrowSize);
+            arrow.rectTransform.anchoredPosition = new Vector2(-NativeRowStyle.ArrowInsetRight, 0f);
+            // play_arrow sprite points RIGHT (►); rotate -90° clockwise so it points DOWN (▼) like native.
+            arrow.rectTransform.localRotation = Quaternion.Euler(0f, 0f, -90f);
+
+            int Clamp(int i) => Mathf.Clamp(i, 0, options.Length - 1);
+            void Render() => valueLabel.text = options[Clamp(getIdx())];
+            Render();
+
+            // Focus target: a Selectable on the box; A cycles via BooleanToggleMarker.
+            var sel = box.gameObject.AddComponent<Selectable>();
+            sel.transition = Selectable.Transition.None;
+            sel.navigation = new Navigation { mode = Navigation.Mode.None };
+            sel.targetGraphic = box;
+
+            var toggle = box.gameObject.AddComponent<BooleanToggleMarker>();
+            toggle.Cycle = () =>
             {
-                Log.Warn($"AddSliderIntRow '{label}': no slider template — falling back to dropdown bucket.");
-                AddIntRow(p, list, null!,
-                    label, new[] { min, (min + max) / 2, max },
-                    get, set, @default);
-                return;
-            }
+                int next = (Clamp(getIdx()) + 1) % options.Length;
+                try { setIdx(next); } catch (Exception e) { Log.Error($"Selector '{label}' set: {e.Message}"); }
+                Render();
+                p.NotifyValueChanged();
+            };
 
-            var rowGo = CloneSliderRow(sliderTemplate, list);
-            if (rowGo == null) { Log.Warn($"AddSliderIntRow: clone failed for '{label}'."); return; }
+            p.RefreshCallbacks.Add(Render);
 
-            StripBindingComponents(rowGo);
-
-            // Remove LeTai's leftover original Shadow sibling (non-Clone).
-            for (int i = 0; i < rowGo.transform.childCount; i++)
+            var marker = row.gameObject.AddComponent<ControllerSettingsRowMarker>();
+            marker.ResetToDefault = () =>
             {
-                var child = rowGo.transform.GetChild(i);
-                if (child.name.EndsWith("'s Shadow") && !child.name.Contains("(Clone)"))
+                try { setIdx(Clamp(defaultIdx)); } catch (Exception e) { Log.Error($"Selector '{label}' reset: {e.Message}"); }
+                Render();
+                p.NotifyValueChanged();
+            };
+        }
+
+        // ---- public section API (signatures unchanged; template params ignored) ----
+        internal static void AddBoolRow(ControllerSettingsPanel p, RectTransform list, GameObject template, string label,
+            Func<bool> get, Action<bool> set, bool @default)
+        {
+            AddSelectorRow(p, list, label, new[] { "Off", "On" },
+                () => get() ? 1 : 0, v => set(v != 0), @default ? 1 : 0);
+        }
+
+        internal static void AddEnumRow(ControllerSettingsPanel p, RectTransform list, GameObject template, string label,
+            string[] options, Func<int> get, Action<int> set, int @defaultIndex)
+        {
+            AddSelectorRow(p, list, label, options, get, set, @defaultIndex);
+        }
+
+        internal static void AddIntRow(ControllerSettingsPanel p, RectTransform list, GameObject template, string label,
+            int[] choices, Func<int> get, Action<int> set, int @default)
+        {
+            var options = new string[choices.Length];
+            for (int i = 0; i < choices.Length; i++) options[i] = choices[i].ToString();
+            int FindIdx(int v)
+            {
+                int best = 0, bestDiff = int.MaxValue;
+                for (int i = 0; i < choices.Length; i++)
                 {
-                    UnityEngine.Object.DestroyImmediate(child.gameObject);
-                    i--;
+                    int d = Math.Abs(choices[i] - v);
+                    if (d < bestDiff) { bestDiff = d; best = i; }
                 }
+                return best;
             }
+            AddSelectorRow(p, list, label, options,
+                () => FindIdx(get()),
+                v => set(choices[Mathf.Clamp(v, 0, choices.Length - 1)]),
+                FindIdx(@default));
+        }
 
-            var labelTmp = FindLabelInRow(rowGo);
-            if (labelTmp != null) labelTmp.text = label;
+        internal static void AddEnumRow(RectTransform list, GameObject template, string label,
+            string[] options, Func<int> get, Action<int> set, int @defaultIndex)
+        {
+            // legacy wrapper (no panel) — unused in static path; kept for source compat.
+        }
 
-            // Direct child "Slider" in BusVolume layout.
-            var sliderT = rowGo.transform.Find("Slider");
-            var slider = sliderT != null ? sliderT.GetComponent<Slider>() : null;
-            if (slider == null) { Log.Warn($"AddSliderIntRow: 'Slider' child missing for '{label}'."); return; }
-            slider.gameObject.SetActive(true);
+        // ---- slider row: label + value + native slider, D-pad steps ----
+        internal static void AddSliderIntRow(ControllerSettingsPanel p, RectTransform list, GameObject sliderTemplate,
+            string label, int min, int max, int step, Func<int> get, Action<int> set, int @default)
+        {
+            var row = NewRow(list, $"Slider_{label}");
+            NativeRowStyle.MakeRowBackground(row);
 
-            // "Value" sibling: may have height 0 in template, clips text — fix.
-            TextMeshProUGUI? valueTmp = null;
-            var valueT = rowGo.transform.Find("Value");
-            if (valueT != null) valueTmp = valueT.GetComponentInChildren<TextMeshProUGUI>(includeInactive: true);
+            var nameLabel = NativeRowStyle.MakeLabel(row, "Label", label, NativeRowStyle.LabelFontSize,
+                NativeRowStyle.LabelColor, TextAlignmentOptions.Left);
+            Place(nameLabel.rectTransform, NativeRowStyle.SLabelX, RowMidY, NativeRowStyle.SLabelW, 40f);
 
-            if (valueT is RectTransform valueRt && valueRt.rect.height < 1f)
-                valueRt.sizeDelta = new Vector2(valueRt.sizeDelta.x, 40f);
+            var valueLabel = NativeRowStyle.MakeLabel(row, "Value", "", NativeRowStyle.LabelFontSize,
+                NativeRowStyle.LabelColor, TextAlignmentOptions.Center);
+            Place(valueLabel.rectTransform, NativeRowStyle.SValueX, RowMidY, NativeRowStyle.SValueW, 40f);
 
-            slider.minValue = min;
-            slider.maxValue = max;
-            slider.wholeNumbers = true;
+            var slider = NativeRowStyle.MakeSlider(row, "Slider", NativeRowStyle.SliderW, NativeRowStyle.SliderH);
+            Place(slider.GetComponent<RectTransform>(), NativeRowStyle.SliderX, RowMidY, NativeRowStyle.SliderW, NativeRowStyle.SliderH);
+            slider.minValue = min; slider.maxValue = max; slider.wholeNumbers = true;
+
             int initial = Mathf.Clamp(get(), min, max);
             slider.SetValueWithoutNotify(initial);
-            if (valueTmp != null) valueTmp.text = initial.ToString();
+            valueLabel.text = initial.ToString();
 
             slider.onValueChanged.RemoveAllListeners();
             slider.onValueChanged.AddListener(v =>
             {
                 int iv = Mathf.Clamp(Mathf.RoundToInt(v), min, max);
                 try { set(iv); } catch (Exception e) { Log.Error($"Slider '{label}' set: {e.Message}"); }
-                if (valueTmp != null) valueTmp.text = iv.ToString();
+                valueLabel.text = iv.ToString();
                 p.NotifyValueChanged();
             });
 
             p.RefreshCallbacks.Add(() =>
             {
-                if (slider == null) return;
                 int iv = Mathf.Clamp(get(), min, max);
                 slider.SetValueWithoutNotify(iv);
-                if (valueTmp != null) valueTmp.text = iv.ToString();
+                valueLabel.text = iv.ToString();
             });
 
-            // Step marker for MenuFocusOverlay.
             var stepMarker = slider.gameObject.AddComponent<ControllerSliderInputMarker>();
             stepMarker.Step = step;
 
-            // Row marker for X-reset.
-            var marker = rowGo.AddComponent<ControllerSettingsRowMarker>();
+            var marker = row.gameObject.AddComponent<ControllerSettingsRowMarker>();
             marker.ResetToDefault = () =>
             {
                 int dv = Mathf.Clamp(@default, min, max);
                 try { set(dv); } catch (Exception e) { Log.Error($"Slider '{label}' reset: {e.Message}"); }
                 slider.SetValueWithoutNotify(dv);
-                if (valueTmp != null) valueTmp.text = dv.ToString();
+                valueLabel.text = dv.ToString();
                 p.NotifyValueChanged();
             };
-        }
-
-        // Clone slider row: lock sizeDelta to RowWidth×RowHeight, step Y per row index.
-        private static GameObject? CloneSliderRow(GameObject template, RectTransform parent)
-        {
-            if (template == null) return null;
-            var clone = UnityEngine.Object.Instantiate(template, parent, worldPositionStays: false);
-            clone.name = $"Row_{template.name}";
-            clone.SetActive(true);
-
-            var rt = clone.transform as RectTransform;
-            int key = parent.GetInstanceID();
-            if (!_rowIndexByParent.TryGetValue(key, out int idx)) idx = 0;
-            _rowIndexByParent[key] = idx + 1;
-
-            if (rt != null)
-            {
-                foreach (var csf in clone.GetComponents<ContentSizeFitter>())
-                    UnityEngine.Object.DestroyImmediate(csf);
-                foreach (var hlg in clone.GetComponents<HorizontalOrVerticalLayoutGroup>())
-                    UnityEngine.Object.DestroyImmediate(hlg);
-
-                rt.sizeDelta = new Vector2(RowWidth, RowHeight);
-
-                // Center the fixed-width row in the host-dependent Content; then stack by Y.
-                ApplyRowHorizontalLayout(rt);
-                var pos = rt.anchoredPosition;
-                pos.y = RowYStart - idx * RowYStep;
-                rt.anchoredPosition = pos;
-
-                var le = clone.GetComponent<LayoutElement>() ?? clone.AddComponent<LayoutElement>();
-                le.minWidth = RowWidth;
-                le.preferredWidth = RowWidth;
-                le.minHeight = RowHeight;
-                le.preferredHeight = RowHeight;
-            }
-            if (_collectRowsInto != null && rt != null) _collectRowsInto.Add(rt);
-            return clone;
-        }
-
-        internal static void AddIntRow(
-            ControllerSettingsPanel p, RectTransform list, GameObject template, string label,
-            int[] choices, Func<int> get, Action<int> set, int @default)
-        {
-            string[] options = new string[choices.Length];
-            for (int i = 0; i < choices.Length; i++) options[i] = choices[i].ToString();
-
-            int FindIdx(int v)
-            {
-                int best = 0;
-                int bestDiff = int.MaxValue;
-                for (int i = 0; i < choices.Length; i++)
-                {
-                    int diff = Math.Abs(choices[i] - v);
-                    if (diff < bestDiff) { bestDiff = diff; best = i; }
-                }
-                return best;
-            }
-
-            AddEnumRow(p, list, template, label, options,
-                () => FindIdx(get()),
-                v => set(choices[Mathf.Clamp(v, 0, choices.Length - 1)]),
-                @defaultIndex: FindIdx(@default));
-        }
-
-        // Wrapper for callers that don't need the returned GameObject.
-        internal static void AddEnumRow(
-            ControllerSettingsPanel p, RectTransform list, GameObject template, string label,
-            string[] options, Func<int> get, Action<int> set, int @defaultIndex)
-        {
-            BuildEnumRow(p, list, template, label, options, get, set, @defaultIndex);
-        }
-
-        private static GameObject? BuildEnumRow(
-            ControllerSettingsPanel p, RectTransform list, GameObject template, string label,
-            string[] options, Func<int> get, Action<int> set, int @defaultIndex)
-        {
-            var rowGo = CloneDropdownRow(template, list);
-            if (rowGo == null) { Log.Warn($"Could not clone row template for '{label}'."); return null; }
-
-            StripBindingComponents(rowGo);
-
-            var labelTmp = FindLabelInRow(rowGo);
-            if (labelTmp != null) labelTmp.text = label;
-
-            // Force-activate: UI_Language template arrives active=false after Instantiate
-            // (OptionsUIEntry_Dropdown Awake or LeTai TrueShadow rebuild side-effect).
-            var dropdown = rowGo.GetComponentInChildren<TMP_Dropdown>(includeInactive: true);
-            if (dropdown == null) { Log.Warn($"Row template missing TMP_Dropdown for '{label}'."); return null; }
-            dropdown.gameObject.SetActive(true);
-
-            // Hide UI_Language's flag Image child (language-flag overlay, irrelevant here).
-            for (int i = 0; i < dropdown.transform.childCount; i++)
-            {
-                var c = dropdown.transform.GetChild(i);
-                if (c.name == "Image" && c.GetComponent<Image>() != null)
-                {
-                    c.gameObject.SetActive(false);
-                }
-            }
-
-            // LeTai leaves inactive "X's Shadow" + active "X(Clone)'s Shadow" — remove the old one.
-            for (int i = 0; i < rowGo.transform.childCount; i++)
-            {
-                var child = rowGo.transform.GetChild(i);
-                if (child.name.EndsWith("'s Shadow") && !child.name.Contains("(Clone)"))
-                {
-                    UnityEngine.Object.DestroyImmediate(child.gameObject);
-                    i--;
-                }
-            }
-
-            dropdown.onValueChanged.RemoveAllListeners();
-            dropdown.ClearOptions();
-            dropdown.AddOptions(new List<string>(options));
-
-            int initial = Mathf.Clamp(get(), 0, options.Length - 1);
-            dropdown.SetValueWithoutNotify(initial);
-
-            dropdown.onValueChanged.AddListener(v =>
-            {
-                try { set(Mathf.Clamp(v, 0, options.Length - 1)); }
-                catch (Exception e) { Log.Error($"Row '{label}' set: {e.Message}"); }
-                p.NotifyValueChanged();
-            });
-
-            p.RefreshCallbacks.Add(() =>
-            {
-                if (dropdown == null) return;
-                int idx = Mathf.Clamp(get(), 0, options.Length - 1);
-                dropdown.SetValueWithoutNotify(idx);
-            });
-
-            var marker = rowGo.AddComponent<ControllerSettingsRowMarker>();
-            marker.ResetToDefault = () =>
-            {
-                try { set(@defaultIndex); }
-                catch (Exception e) { Log.Error($"Row '{label}' reset: {e.Message}"); }
-                dropdown.SetValueWithoutNotify(Mathf.Clamp(get(), 0, options.Length - 1));
-                p.NotifyValueChanged();
-            };
-            return rowGo;
-        }
-
-        private static TextMeshProUGUI? AddSectionHeader(RectTransform list, GameObject template, string text, out RectTransform? headerRt)
-        {
-            headerRt = null;
-            var rowGo = CloneDropdownRow(template, list);
-            if (rowGo == null)
-            {
-                AddPlainText(list, text);
-                return null;
-            }
-            headerRt = rowGo.transform as RectTransform;
-            StripBindingComponents(rowGo);
-            var dropdown = rowGo.GetComponentInChildren<TMP_Dropdown>(includeInactive: true);
-            if (dropdown != null) dropdown.gameObject.SetActive(false);
-            var labelTmp = FindLabelInRow(rowGo);
-            if (labelTmp != null)
-            {
-                labelTmp.text = text;
-                labelTmp.color = new Color(1f, 0.84f, 0f, 1f);
-                labelTmp.fontStyle |= FontStyles.Bold;
-                labelTmp.alignment = TextAlignmentOptions.Left;
-            }
-            return labelTmp;
         }
     }
 }

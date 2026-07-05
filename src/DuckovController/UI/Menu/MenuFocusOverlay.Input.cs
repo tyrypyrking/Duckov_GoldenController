@@ -313,6 +313,17 @@ namespace DuckovController.UI.Menu
                 }
             }
 
+            // Static Controller-settings selector (bool/enum): A cycles the option in place.
+            // Checked before the TMP_Dropdown paths so our rows never open a popup.
+            var cycleMarker = go.GetComponent<DuckovController.UI.Settings.BooleanToggleMarker>();
+            if (cycleMarker != null && cycleMarker.Cycle != null)
+            {
+                try { cycleMarker.Cycle(); }
+                catch (Exception e) { Log.Error($"MenuOverlay selector cycle '{go.name}': {e.Message}"); }
+                DuckovController.Haptics.HapticEngine.Instance?.Play(DuckovController.Haptics.HapticCue.Confirm);
+                return;
+            }
+
             // 2-option TMP_Dropdown: cycle 0↔1 on A without opening popup.
             // SetValueWithoutNotify + manual Invoke: the public setter silently no-ops on alternate
             // presses (TMP_Dropdown refresh-state race); SetValueWithoutNotify writes m_Value directly.
@@ -327,7 +338,7 @@ namespace DuckovController.UI.Menu
                 var labelTxt = labelTmp != null ? labelTmp.text : "<no-label>";
                 ddSubmit.SetValueWithoutNotify(newVal);
                 ddSubmit.onValueChanged.Invoke(newVal);
-                Log.Info($"MenuOverlay BooleanToggle (auto): goId={go.GetInstanceID()} row={rowName} label='{labelTxt}' {beforeVal} → {ddSubmit.value}");
+                Log.Debug_($"MenuOverlay BooleanToggle (auto): row={rowName} label='{labelTxt}' {beforeVal} → {ddSubmit.value}");
                 return;
             }
 
@@ -340,8 +351,7 @@ namespace DuckovController.UI.Menu
 
             // Pointer-click required for IPointerClickHandler buttons (Mods/Settings/Credits).
             DuckovController.UI.PointerEventDispatcher.Click(go);
-            DuckovController.Haptics.HapticEngine.Instance?.Play(DuckovController.Haptics.HapticCue.DebugStrong);
-            Log.Debug_("Haptic: DebugStrong (menu-overlay A)");
+            DuckovController.Haptics.HapticEngine.Instance?.Play(DuckovController.Haptics.HapticCue.Confirm);
         }
 
         // Fires pointerUp when A released, completing IPointerUpHandler hold-confirm protocol.

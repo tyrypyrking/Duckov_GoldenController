@@ -3,26 +3,15 @@ using UnityEngine.UI;
 
 namespace DuckovController.UI.Settings
 {
-    // Builds the Controller Mod settings tab by cloning live OptionsUIEntry_Dropdown
-    // rows so entries inherit game theming (font, shadow, layout, TMP_Dropdown nav).
-    // Game binding components (OptionsUIEntry_*, OptionsProvider*) are stripped to
-    // prevent writes to vanilla PlayerPrefs. Each row gets a ControllerSettingsRowMarker
-    // for X-button reset (OptionsPanelTabCycler).
+    // Builds the Controller Mod settings tab by constructing our OWN row GameObjects from
+    // scratch, skinned 1:1 native via NativeRowStyle (baked deterministic style + the game's
+    // ProceduralImage rounded corners + LeTai.TrueShadow). No cloning of live game rows — that
+    // clone-vs-live disconnect (game-driven LayoutGroup/CSF/HLG) caused a run of layout bugs.
+    // Each row carries a ControllerSettingsRowMarker for X-reset (OptionsPanelTabCycler).
     internal static partial class ControllerSettingsPanelBuilder
     {
-        // Components to destroy on cloned rows — they bind into vanilla settings
-        // (PlayerPrefs, FMOD buses, localization). Everything else stays for styling.
-        private static readonly string[] _stripComponentPrefixes =
-        {
-            "OptionsUIEntry_",       // OptionsUIEntry_Dropdown / _Toggle / _Slider
-            "OptionsProvider",       // OptionsProviderBase + subclasses
-            "Duckov.Options.UI",     // any other namespace member
-            "BusVolume",             // FMOD bus volume bindings
-            "UI_Bus_Slider",            // FMOD bus slider on UI_BusVolume_* rows: re-sets value+slider pos in OnEnable
-            "SodaCraft.Localizations.", // TextLocalizor/ImageLocalizor/etc: re-stamp localized key in OnEnable
-        };
-
-        // Set by BuildInto; read by section Build() calls via row-primitive methods.
+        // Retained only so section files' `ActiveDropdownTemplate!` refs compile; unused by the
+        // static builders (kept null-safe).
         internal static GameObject? ActiveDropdownTemplate;
 
         // Section registry — add new sections here.
@@ -52,17 +41,16 @@ namespace DuckovController.UI.Settings
             // sidesteps the CanvasScaler/Deck-units pitfall that baking numbers would hit.
             StretchRootToHost(root);
 
-            // LayoutElement: with stretch anchors the parent rect drives size, so a fixed
-            // min/preferred lock would fight it. Keep an (unlocked) LayoutElement only to
-            // survive a layout-group-controlled ancestor collapsing height to 0; flexible
-            // weights let the parent rect win.
+            // The tab-content container ("Content") runs a VerticalLayoutGroup. Native tab
+            // contents escape it via LayoutElement.ignoreLayout=true — that's how they keep
+            // their own ContentSizeFitter-driven, overlapping top-pinned rects. Our clone
+            // stripped that LayoutElement, so without ignoreLayout the group grabs our root,
+            // top-pins it, and (no preferred height) crushes it to height 0 — the inner
+            // ScrollRect viewport then becomes 0-tall and masks away every row (looks empty,
+            // only the focus chevron shows). ignoreLayout=true keeps the StretchRootToHost
+            // size (matches the live host) and lets our inner scroll own the layout.
             var rootLe = root.GetComponent<LayoutElement>() ?? root.gameObject.AddComponent<LayoutElement>();
-            rootLe.minWidth = -1f;
-            rootLe.minHeight = -1f;
-            rootLe.preferredWidth = -1f;
-            rootLe.preferredHeight = -1f;
-            rootLe.flexibleWidth = 1f;
-            rootLe.flexibleHeight = 1f;
+            rootLe.ignoreLayout = true;
 
             // Drop layout components from root; rows use absolute positioning inside inner ScrollRect.
             var oldVlg = root.GetComponent<VerticalLayoutGroup>();
@@ -70,34 +58,25 @@ namespace DuckovController.UI.Settings
             var oldCsf = root.GetComponent<ContentSizeFitter>();
             if (oldCsf != null) UnityEngine.Object.DestroyImmediate(oldCsf);
 
-            Log.Info($"BuildInto: root after stretch — "
-                + $"anchors=({root.anchorMin.x:F2},{root.anchorMin.y:F2})-({root.anchorMax.x:F2},{root.anchorMax.y:F2}) "
-                + $"pivot=({root.pivot.x:F2},{root.pivot.y:F2}) "
-                + $"size=({root.rect.width:F0},{root.rect.height:F0}) "
-                + $"parent={root.parent?.name ?? "<null>"} active={root.gameObject.activeInHierarchy}");
-
             // Inner ScrollRect stretches to fill root; rows scroll independently of the game's outer ScrollView.
             var listRoot = CreateInnerScroll(root);
 
             // Reset row-index counter for this content root.
             _rowIndexByParent[listRoot.GetInstanceID()] = 0;
 
-            Log.Info($"BuildInto: listRoot (inner scroll Content) — "
-                + $"size=({listRoot.sizeDelta.x:F0},{listRoot.sizeDelta.y:F0}) "
-                + $"anchors=({listRoot.anchorMin.x:F2},{listRoot.anchorMin.y:F2})-({listRoot.anchorMax.x:F2},{listRoot.anchorMax.y:F2}) "
-                + $"pivot=({listRoot.pivot.x:F2},{listRoot.pivot.y:F2})");
-
-            if (dropdownRowTemplate == null)
-            {
-                Log.Warn("ControllerSettingsPanelBuilder: no dropdown row template — falling back to plain label.");
-                AddPlainText(listRoot, "Could not locate vanilla settings row template.");
-                return panel;
-            }
+            // Row width = the live content width (prefer the native tab-content width for a clean
+            // read, fall back to our root rect, then the 1416 default). Static rows are built to
+            // this; no live template is required.
+            float w = 0f;
+            if (dropdownRowTemplate?.transform is RectTransform tr) w = tr.rect.width > 1f ? tr.rect.width : tr.sizeDelta.x;
+            if (w < 1f) w = root.rect.width;
+            if (w > 1f) RowWidth = w;
+            NativeRowStyle.EnsureAssets();
 
             panel.ListRoot = listRoot;
             foreach (var section in _sections)
             {
-                var label = AddSectionHeader(listRoot, dropdownRowTemplate, section.Title, out var headerRt);
+                var label = AddSectionHeaderStatic(listRoot, section.Title, out var headerRt);
 
                 var record = new ControllerSettingsPanel.SectionLayout
                 {
@@ -131,23 +110,6 @@ namespace DuckovController.UI.Settings
             SetContentHeight(listRoot, rowCount);
 
             panel.RelayoutSections();
-
-            Log.Info($"BuildInto DONE: rowCount={rowCount} "
-                + $"listRoot.size=({listRoot.sizeDelta.x:F0},{listRoot.sizeDelta.y:F0}) "
-                + $"listRoot.childCount={listRoot.childCount} "
-                + $"root.children={root.childCount}");
-
-            // Log first few children for sanity.
-            for (int i = 0; i < Mathf.Min(listRoot.childCount, 3); i++)
-            {
-                var c = listRoot.GetChild(i) as RectTransform;
-                if (c == null) continue;
-                var img = c.GetComponentInChildren<TMPro.TextMeshProUGUI>(true);
-                Log.Info($"  row[{i}] {c.name}: pos=({c.anchoredPosition.x:F0},{c.anchoredPosition.y:F0}) "
-                    + $"size=({c.sizeDelta.x:F0},{c.sizeDelta.y:F0}) "
-                    + $"active={c.gameObject.activeInHierarchy} children={c.childCount} "
-                    + $"firstLabel='{(img != null ? img.text : "<null>")}' ");
-            }
 
             return panel;
         }
