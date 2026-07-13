@@ -26,7 +26,9 @@ namespace DuckovController.Diagnostics
 
         private void Update()
         {
-            if (Cfg == null || !Cfg.UIDumperEnabled) return;
+            // Dev-only. DevMode is the master gate so field builds never poll the hotkey (a
+            // passive read that must not shadow a player's own Steam Input F8 binding).
+            if (Cfg == null || !Cfg.DevMode || !Cfg.UIDumperEnabled) return;
             // Keyboard hotkey avoids gamepad binding collisions. Bind Deck R5 → this key in Steam Input.
             bool held = KeyHeld(Cfg.HotkeyKey);
             if (!held) { _holdStart = -1f; _firedThisHold = false; return; }

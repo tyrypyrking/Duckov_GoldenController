@@ -277,7 +277,8 @@ namespace DuckovController.Config
         // Per-subsystem verbose logging. DevMode implies DebugLog.
         public bool DebugLog { get; set; } = false;
 
-        // UI structure dumper. Hold HotkeyKey for HotkeyHoldSec to fire. Off in release.
+        // UI structure dumper. Hold HotkeyKey for HotkeyHoldSec to fire. Dev-only: requires
+        // DevMode too, so a field build never polls the hotkey. Off in release.
         public bool UIDumperEnabled { get; set; } = false;
         public float HotkeyHoldSec { get; set; } = 1.0f;
         // UnityEngine.InputSystem.Key name (e.g. "F8"). Bind Deck R5 → F8 via Steam Input. F12 avoided (Steam screenshot).

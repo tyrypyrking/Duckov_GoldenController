@@ -96,8 +96,10 @@ namespace DuckovController
                 _menuController = gameObject.AddComponent<MenuFocusController>();
                 _menuController.Cfg = _config;
 
-                // Spawn dumper only in DevMode or when explicitly enabled; release ships with both off.
-                if (_config.Diagnostics.DevMode || _config.Diagnostics.UIDumperEnabled)
+                // Dev-only: the F8 UI dumper is gated behind the DevMode master switch so a
+                // released build never polls F8 (which could shadow a player's Steam Input F8
+                // binding). Requires BOTH DevMode and the per-feature UIDumperEnabled toggle.
+                if (_config.Diagnostics.DevMode && _config.Diagnostics.UIDumperEnabled)
                 {
                     _uiDumper = gameObject.AddComponent<DuckovController.Diagnostics.UIStructureDumper>();
                     _uiDumper.Cfg = _config.Diagnostics;
