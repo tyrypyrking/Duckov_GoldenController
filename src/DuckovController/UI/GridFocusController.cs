@@ -368,13 +368,13 @@ namespace DuckovController.UI
 
                 if (recentMouse)
                 {
-                    // Mouse moved recently: always show cursor regardless of view state.
+                    // Mouse is the active device: show cursor regardless of view state.
                     Cursor.visible = true;
                 }
-                else if (inManagedView || (Cursor.visible && HasRecentGamepadActivity(padForCursor)))
+                else if (Cursor.visible && (inManagedView || HasRecentGamepadActivity(padForCursor)))
                 {
-                    // No recent mouse activity and either inside a managed view or gamepad was used:
-                    // hide cursor to keep the UI clean while navigating with D-pad/stick.
+                    // Gamepad is the active device: hide cursor inside managed views or
+                    // shortly after any gamepad input to keep the UI clean.
                     Cursor.visible = false;
                 }
             }
