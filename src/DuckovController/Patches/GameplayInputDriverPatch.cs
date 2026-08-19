@@ -50,6 +50,19 @@ namespace DuckovController.Patches
                 var im = __instance.inputManager;
                 if (im.ControllingCharacter == null) return;
 
+                // Notify the activity tracker whenever the gamepad is actively producing input.
+                if (pad.leftStick.ReadValue().sqrMagnitude > 0.04f
+                    || pad.rightStick.ReadValue().sqrMagnitude > 0.04f
+                    || pad.buttonSouth.isPressed || pad.buttonNorth.isPressed
+                    || pad.buttonEast.isPressed  || pad.buttonWest.isPressed
+                    || pad.leftShoulder.isPressed || pad.rightShoulder.isPressed
+                    || pad.leftTrigger.isPressed  || pad.rightTrigger.isPressed
+                    || pad.dpad.up.isPressed || pad.dpad.down.isPressed
+                    || pad.dpad.left.isPressed || pad.dpad.right.isPressed)
+                {
+                    InputActivityTracker.NotifyGamepadActivity();
+                }
+
                 // Fishing mini-game owns input while it is the active gameplay
                 // action: A/X hook the fish, anything else (except Start=pause)
                 // cancels so combat is immediately available. Handled before

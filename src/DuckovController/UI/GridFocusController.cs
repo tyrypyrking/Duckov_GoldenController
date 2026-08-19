@@ -351,15 +351,32 @@ namespace DuckovController.UI
             if (!DuckovController.Diagnostics.PerfFlags.GridFocus) return;
             if (Cfg == null || !Cfg.Ui.EnableGridFocus) { ResetFocus(); return; }
 
+            // Poll mouse activity every frame here (not just in AimDriverPatch) so the
+            // tracker stays accurate even outside gameplay (menus, load screens, etc.).
+            InputActivityTracker.Tick();
+
             // Steam Deck trackpad re-shows the OS cursor; suppress unconditionally inside managed views
             // (outside, keep the activity gate so KBM gameplay is untouched).
+            // Last-Input-Wins: mouse movement always wins over gamepad cursor suppression so
+            // the player can freely switch between mouse and controller.
             var padForCursor = Gamepad.current;
-            if (padForCursor != null && Cursor.visible)
+            if (padForCursor != null)
             {
+                bool recentMouse = InputActivityTracker.IsMouseRecent;
                 var cursorView = View.ActiveView;
                 bool inManagedView = cursorView != null && IsSupportedView(cursorView);
-                if (inManagedView || HasRecentGamepadActivity(padForCursor))
+
+                if (recentMouse)
+                {
+                    // Mouse moved recently: always show cursor regardless of view state.
+                    Cursor.visible = true;
+                }
+                else if (inManagedView || (Cursor.visible && HasRecentGamepadActivity(padForCursor)))
+                {
+                    // No recent mouse activity and either inside a managed view or gamepad was used:
+                    // hide cursor to keep the UI clean while navigating with D-pad/stick.
                     Cursor.visible = false;
+                }
             }
 
             // "New craft" popup (StrongNotification) floats over the register view but is not a View,
@@ -406,9 +423,11 @@ namespace DuckovController.UI
                     _hasSavedCursor = true;
                     // Park the cursor off-screen so it can't linger over a slot
                     // (whose hover blinks on a refresh) or drag the crosshair.
+                    // Skip the park when the mouse was used recently (Last-Input-Wins) so the
+                    // player can open inventory and keep using the mouse cursor normally.
                     // BuilderView drives the cursor itself (RS build cursor) —
                     // suppress the park there or it fights the navigator's write.
-                    if (!IsCursorDrivenView(view))
+                    if (!IsCursorDrivenView(view) && !InputActivityTracker.IsMouseRecent)
                         try { Mouse.current.WarpCursorPosition(new Vector2(-100f, -100f)); } catch { }
                 }
                 _activeView = view;
@@ -474,6 +493,16 @@ namespace DuckovController.UI
                 var esSuspend = UnityEngine.EventSystems.EventSystem.current;
                 if (esSuspend != null && esSuspend.currentSelectedGameObject != null)
                     esSuspend.SetSelectedGameObject(null);
+            }
+            else if (InputActivityTracker.IsMouseRecent)
+            {
+                // Mouse is active: drop D-pad focus entirely so controller hover/outline
+                // doesn't fight the mouse cursor and cause slot highlight flickering.
+                if (_focused != null)
+                {
+                    ClearFocusVisuals();
+                    _focused = null;
+                }
             }
             else
             {
